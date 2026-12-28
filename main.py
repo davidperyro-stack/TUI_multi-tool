@@ -41,6 +41,7 @@ class Multitool(App):
         ("2", "show_tab('disk')", "Show Disk"),
         ("3", "show_tab('network')", "Show Network"),
         ("k", "ask_kill", "Kill"),
+        ("r", "refresh_list", "Refresh"),
         ("q", "quit", "Quit"),
     ]
 
@@ -57,9 +58,9 @@ class Multitool(App):
         def finish(confirmed):
             if not confirmed:
                 return
-            if name in PROTECTED:
-                self.notify(f"Cannot kill protected process {name}", severity="error")
-                return
+        if name in PROTECTED:
+            self.notify(f"Cannot kill protected process {name}", severity="error")
+            return
             try:
                 psutil.Process(pid).terminate()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -90,6 +91,14 @@ class Multitool(App):
         table = self.query_one(DataTable)
         columns = table.add_columns("Name", "PID", "Memory (MB)")
 
+        self.memory_column = columns[2]
+        self.action_refresh_list()
+        table.focus()
+
+    def action_refresh_list(self):
+        table = self.query_one(DataTable)
+        table.clear()
+
         for process in psutil.process_iter(["name", "pid", "memory_info"]):
             memory = process.info["memory_info"]
             if memory is None:
@@ -97,9 +106,7 @@ class Multitool(App):
             megabytes = round(memory.rss / 1024 / 1024)
             table.add_row(process.info["name"], process.info["pid"], megabytes, key=str(process.info["pid"]))
 
-        table.sort(columns[2], reverse=True)
-
-        table.focus()
+        table.sort(self.memory_column, reverse=True)
 
 if __name__ == "__main__":
     Multitool().run()
