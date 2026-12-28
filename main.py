@@ -1,3 +1,4 @@
+import os
 import psutil
 from textual.app import App
 from textual.screen import ModalScreen
@@ -17,6 +18,7 @@ PROTECTED = {
     "dbus-broker",
 }
 
+# Task manager - kill popup
 class ConfirmKill(ModalScreen):
     BINDINGS = [("y", "y"), ("n", "n")]
 
@@ -25,7 +27,7 @@ class ConfirmKill(ModalScreen):
         self.process_name = process_name
 
     def compose(self):
-        yield Static(f"Kill {self.process_name}? (y/n)", markup=False)
+        yield Static(f"Kill all {self.process_name} processes? (y/n)", markup=False)
 
     def action_y(self):
         self.dismiss(True)
@@ -45,9 +47,11 @@ class Multitool(App):
         ("q", "quit", "Quit"),
     ]
 
+    # TUI - switching tabs
     def action_show_tab(self, tab):
         self.query_one(TabbedContent).active = tab
 
+    # Task manager - kill.
     def action_ask_kill(self):
         if self.query_one(TabbedContent).active != "tasks":
             return
@@ -55,22 +59,26 @@ class Multitool(App):
         table = self.query_one(DataTable)
         name, pid, memory = table.get_row_at(table.cursor_row)
 
-        def finish(confirmed):
-            if not confirmed:
-                return
         if name in PROTECTED:
             self.notify(f"Cannot kill protected process {name}", severity="error")
             return
-            try:
-                psutil.Process(pid).terminate()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                self.notify(f"Could not kill {name}", severity="error")
+
+        def finish(confirmed):
+            if not confirmed:
                 return
-            table.remove_row(str(pid))
+            for process in psutil.process_iter(["name"]):
+                if process.info["name"] != name or process.pid == os.getpid():
+                    continue
+                try:
+                    process.terminate()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    self.notify(f"Could not kill {name}", severity="error")
             self.notify(f"Asked {name} to close")
+            self.set_timer(1, self.action_refresh_list)
 
         self.push_screen(ConfirmKill(name), finish)
 
+    # TUI - tabs layout
     def compose(self):
         yield Header()
 
@@ -87,6 +95,7 @@ class Multitool(App):
 
         yield Footer()
 
+    # task manager - a sort of death note
     def on_mount(self):
         table = self.query_one(DataTable)
         columns = table.add_columns("Name", "PID", "Memory (MB)")
