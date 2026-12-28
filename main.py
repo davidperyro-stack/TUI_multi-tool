@@ -10,6 +10,9 @@ class Multitool(App):
         ("q", "quit", "Quit")
     ]
 
+    def action_show_tab(self, tab):
+        self.query_one(TabbedContent).active = tab
+        
     def compose(self):
         yield Header()
 
