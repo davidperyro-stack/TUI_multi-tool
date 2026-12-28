@@ -1,6 +1,23 @@
 import psutil
 from textual.app import App
+from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
+
+class ConfirmKill(ModalScreen):
+    BINDINGS = [("y", "y"), ("n", "n")]
+
+    def __init__(self, process_name):
+        super().__init__()
+        self.process_name = process_name
+
+    def compose(self):
+        yield Static(f"Kill {self.process_name}? (y/n)", markup=False)
+
+    def action_y(self):
+        self.dismiss(True)
+
+    def action_n(self):
+        self.dismiss(False)
 
 
 class Multitool(App):
@@ -9,11 +26,32 @@ class Multitool(App):
         ("1", "show_tab('tasks')", "Show Tasks"),
         ("2", "show_tab('disk')", "Show Disk"),
         ("3", "show_tab('network')", "Show Network"),
+        ("k", "ask_kill", "Kill"),
         ("q", "quit", "Quit"),
     ]
 
     def action_show_tab(self, tab):
         self.query_one(TabbedContent).active = tab
+
+    def action_ask_kill(self):
+        if self.query_one(TabbedContent).active != "tasks":
+            return
+
+        table = self.query_one(DataTable)
+        name, pid, memory = table.get_row_at(table.cursor_row)
+
+        def finish(confirmed):
+            if not confirmed:
+                return
+            try:
+                psutil.Process(pid).terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                self.notify(f"Could not kill {name}", severity="error")
+                return
+            table.remove_row(str(pid))
+            self.notify(f"Asked {name} to close")
+
+        self.push_screen(ConfirmKill(name), finish)
 
     def compose(self):
         yield Header()
@@ -33,14 +71,16 @@ class Multitool(App):
 
     def on_mount(self):
         table = self.query_one(DataTable)
-        table.add_columns("Name", "PID", "Memory (MB)")
+        columns = table.add_columns("Name", "PID", "Memory (MB)")
 
         for process in psutil.process_iter(["name", "pid", "memory_info"]):
             memory = process.info["memory_info"]
             if memory is None:
                 continue
             megabytes = round(memory.rss / 1024 / 1024)
-            table.add_row(process.info["name"], process.info["pid"], megabytes)
+            table.add_row(process.info["name"], process.info["pid"], megabytes, key=str(process.info["pid"]))
+
+        table.sort(columns[2], reverse=True)
 
         table.focus()
 
