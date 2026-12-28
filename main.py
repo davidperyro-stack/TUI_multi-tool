@@ -3,6 +3,20 @@ from textual.app import App
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
+PROTECTED = {
+    "systemd",
+    "plasmashell",
+    "kwin_wayland",
+    "kwin_wayland_wrapper",
+    "kwin_x11",
+    "ksmserver",
+    "Xorg",
+    "Xwayland",
+    "sddm",
+    "dbus-daemon",
+    "dbus-broker",
+}
+
 class ConfirmKill(ModalScreen):
     BINDINGS = [("y", "y"), ("n", "n")]
 
@@ -42,6 +56,9 @@ class Multitool(App):
 
         def finish(confirmed):
             if not confirmed:
+                return
+            if name in PROTECTED:
+                self.notify(f"Cannot kill protected process {name}", severity="error")
                 return
             try:
                 psutil.Process(pid).terminate()
