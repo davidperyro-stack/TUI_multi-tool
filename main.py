@@ -18,6 +18,16 @@ PROTECTED = {
     "dbus-broker",
 }
 
+def folder_size(path):
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total
+
 # Task manager - kill popup
 class ConfirmKill(ModalScreen):
     BINDINGS = [("y", "y"), ("n", "n")]
@@ -90,6 +100,7 @@ class Multitool(App):
             with TabPane("Disk", id="disk"):
                 yield Static(self.disk_text())
                 yield Static("Disk cleaner appears here, also interesting")
+                yield DataTable(id="folders", cursor_type="row")
 
             with TabPane("Network", id="network"):
                 yield Static("Network info appears here, AGIAN interesting")
@@ -105,6 +116,11 @@ class Multitool(App):
         self.action_refresh_list()
         table.focus()
 
+        folder = self.query_one("#folders", DataTable)
+        folder.add_columns("Folder", "Size (GB)")
+        folder.loading = True
+        self.run_worker(self.load_folders, thread=True)
+
     def action_refresh_list(self):
         table = self.query_one(DataTable)
         table.clear()
@@ -117,6 +133,21 @@ class Multitool(App):
             table.add_row(process.info["name"], process.info["pid"], megabytes, key=str(process.info["pid"]))
 
         table.sort(self.memory_column, reverse=True)
+
+    def load_folders(self):
+        home = os.path.expanduser("~")
+        sizes = []
+        for entry in os.scandir(home):
+            if entry.is_dir(follow_symlinks=False):
+                sizes.append((folder_size(entry.path), entry.name))
+        sizes.sort(reverse=True)
+        self.call_from_thread(self.show_folders, sizes)
+
+    def show_folders(self, sizes):
+        table = self.query_one("#folders", DataTable)
+        for size, name in sizes:
+            table.add_row(name, f"{size / 1024 ** 3:.2f}")
+        table.loading = False
 
     def disk_text(self):
         disk = psutil.disk_usage(os.path.expanduser("~"))
