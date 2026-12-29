@@ -88,6 +88,7 @@ class Multitool(App):
                 yield DataTable(cursor_type="row")
 
             with TabPane("Disk", id="disk"):
+                yield Static(self.disk_text())
                 yield Static("Disk cleaner appears here, also interesting")
 
             with TabPane("Network", id="network"):
@@ -117,5 +118,9 @@ class Multitool(App):
 
         table.sort(self.memory_column, reverse=True)
 
+    def disk_text(self):
+        disk = psutil.disk_usage(os.path.expanduser("~"))
+        gb = 1024 ** 3
+        return f"Used {disk.used / gb:.0f} GB of {disk.total / gb:.0f} GB, {disk.free / gb:.0f} GB free"
 if __name__ == "__main__":
     Multitool().run()
