@@ -1,5 +1,6 @@
 import subprocess
 import os
+import shutil
 import psutil
 from textual.app import App
 from textual.screen import ModalScreen
@@ -18,6 +19,8 @@ PROTECTED = {
     "dbus-daemon",
     "dbus-broker",
 }
+
+CACHES = ["~/.cache/thumbnails", "~/.cache/pip", "~/.cache/yay", "~/.cache/paru"]
 
 def folder_size(path):
     total = 0
@@ -50,6 +53,10 @@ class ConfirmDelete(ConfirmKill):
     def compose(self):
         yield Static(f"Move {self.process_name} to trash? (y/n)", markup=False)
 
+class ConfirmClean(ConfirmKill):
+    def compose(self):
+        yield Static(f"Clean all caches? (y/n)", markup=False)
+
 class Multitool(App):
     TITLE = "multitool"
     BINDINGS = [
@@ -59,7 +66,9 @@ class Multitool(App):
         ("k", "ask_kill", "Kill"),
         ("d", "ask_delete", "Delete"),
         ("r", "refresh_list", "Refresh"),
-        ("q", "quit", "Quit"),
+        ("e", "ask_empty_trash", "Empty Trash"),
+        ("c", "ask_clear_cache", "Clear Cache"),
+        ("q", "quit", "Quit")
     ]
 
     # TUI - switching tabs
@@ -122,7 +131,40 @@ class Multitool(App):
             self.notify(f"Moved {name} to the Trash")
 
         self.push_screen(ConfirmDelete(name), finish)
-        
+
+    # Disk tab - cleaning - 5 minutes before new year, yet im still writing because i have nothing to do lmao..
+    def action_ask_empty_trash(self):
+        if self.query_one(TabbedContent).active != "disk":
+            return
+
+        def finish(confirmed):
+            if not confirmed:
+                return
+            shutil.rmtree(os.path.expanduser("~/.local/share/Trash"), ignore_errors=True)
+            self.notify("Trash emptied")
+            self.reload_disk()
+
+        self.push_screen(ConfirmClean("Empty the Trash? This cannot be undone. (y/n)"), finish)
+
+    def action_ask_clear_cache(self):
+        if self.query_one(TabbedContent).active != "disk":
+            return
+
+        def finish(confirmed):
+            if not confirmed:
+                return
+            for path in CACHES:
+                shutil.rmtree(os.path.expanduser(path), ignore_errors=True)
+            self.notify("Cache cleared")
+            self.reload_disk()
+
+        self.push_screen(ConfirmClean("Clear thumbnail, pip, yay and paru caches? (y/n)"), finish)
+
+    def reload_disk(self):
+        self.query_one("#disk_text", Static).update(self.disk_text())
+        self.query_one("#folders", DataTable).loading = True
+        self.run_worker(self.load_folders, thread=True)
+
     # TUI - tabs layout
     def compose(self):
         yield Header()
@@ -133,7 +175,7 @@ class Multitool(App):
                 yield DataTable(cursor_type="row")
 
             with TabPane("Disk", id="disk"):
-                yield Static(self.disk_text())
+                yield Static(self.disk_text(), id="disk_text")
                 yield Static("Disk cleaner appears here, also interesting")
                 yield DataTable(id="folders", cursor_type="row")
 
@@ -180,6 +222,7 @@ class Multitool(App):
 
     def show_folders(self, sizes):
         table = self.query_one("#folders", DataTable)
+        table.clear()
         for size, name in sizes:
             table.add_row(name, f"{size / 1024 ** 3:.2f}")
         table.loading = False
