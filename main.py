@@ -1,3 +1,4 @@
+import subprocess
 import os
 import psutil
 from textual.app import App
@@ -45,6 +46,9 @@ class ConfirmKill(ModalScreen):
     def action_n(self):
         self.dismiss(False)
 
+class ConfirmDelete(ConfirmKill):
+    def compose(self):
+        yield Static(f"Move {self.process_name} to trash? (y/n)", markup=False)
 
 class Multitool(App):
     TITLE = "multitool"
@@ -53,6 +57,7 @@ class Multitool(App):
         ("2", "show_tab('disk')", "Show Disk"),
         ("3", "show_tab('network')", "Show Network"),
         ("k", "ask_kill", "Kill"),
+        ("d", "ask_delete", "Delete"),
         ("r", "refresh_list", "Refresh"),
         ("q", "quit", "Quit"),
     ]
@@ -88,6 +93,36 @@ class Multitool(App):
 
         self.push_screen(ConfirmKill(name), finish)
 
+    # Disk tab - move to trash
+    def action_ask_delete(self):
+        if self.query_one(TabbedContent).active != "disk":
+            return
+
+        table = self.query_one("#folders", DataTable)
+        if table.row_count == 0:
+            return
+
+        name, size = table.get_row_at(table.cursor_row)
+        row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+
+        if name.startswith("."):
+            self.notify(f"{name} is protected", severity="warning")
+            return
+
+        path = os.path.join(os.path.expanduser("~"), name)
+
+        def finish(confirmed):
+            if not confirmed:
+                return
+            result = subprocess.run(["gio", "trash", path], capture_output=True)
+            if result.returncode != 0:
+                self.notify(f"Could not move {name} to the Trash", severity="error")
+                return
+            table.remove_row(row_key)
+            self.notify(f"Moved {name} to the Trash")
+
+        self.push_screen(ConfirmDelete(name), finish)
+        
     # TUI - tabs layout
     def compose(self):
         yield Header()
@@ -107,7 +142,7 @@ class Multitool(App):
 
         yield Footer()
 
-    # task manager - a sort of death note
+    # task manager - bimbimbambam
     def on_mount(self):
         table = self.query_one(DataTable)
         columns = table.add_columns("Name", "PID", "Memory (MB)")
