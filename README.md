@@ -34,6 +34,9 @@ sudo apt install python3 python3-venv
 bash run.sh
 ```
 
+<img width="1920" height="1032" alt="Screenshot_20270101_033241" src="https://github.com/user-attachments/assets/7eb2dc47-cdfc-4db5-b4ca-c947ff10afc6" />
+
+
 *The first start needs internet and takes a little longer. Next time, repeat only steps 4 and 5.*
 
 ## Keys
