@@ -1,6 +1,9 @@
 import subprocess
 import os
 import shutil
+import time
+import socket
+import urllib.request
 import psutil
 from textual.app import App
 from textual.screen import ModalScreen
@@ -79,10 +82,16 @@ class Multitool(App):
 
     # Task manager - kill.
     def action_ask_kill(self):
-        if self.query_one(TabbedContent).active != "tasks":
+        tab = self.query_one(TabbedContent).active
+        if tab not in ("tasks", "network"):
             return
 
         table = self.query_one(DataTable)
+        if tab == "network":
+            table = self.query_one("#ports", DataTable)
+        if table.row_count == 0:
+            return
+
         name, pid, memory = table.get_row_at(table.cursor_row)
 
         if name in PROTECTED:
@@ -185,7 +194,7 @@ class Multitool(App):
         position = places.index(self.current_path)
         self.current_path = places[(position + 1) % len(places)]
         self.query_one("#location", Static).update(f"Showing: {self.current_path}")
-        self.reload_disk()        
+        self.reload_disk()
 
     # TUI - tabs layout
     def compose(self):
@@ -204,6 +213,8 @@ class Multitool(App):
 
             with TabPane("Network", id="network"):
                 yield Static("Network info appears here, AGIAN interesting")
+                yield Static("Loading...", id="network_text", markup=False)
+                yield DataTable(id="ports", cursor_type="row")
 
         yield Footer()
 
@@ -221,8 +232,15 @@ class Multitool(App):
         folder.loading = True
         self.current_path = os.path.expanduser("~")
         self.run_worker(self.load_folders, thread=True)
+        self.query_one("#ports", DataTable).add_columns("Name", "PID", "Port")
+        self.run_worker(self.load_network, thread=True)
 
     def action_refresh_list(self):
+        if self.query_one(TabbedContent).active == "network":
+            self.query_one("#network_text", Static).update("Loading...")
+            self.run_worker(self.load_network, thread=True)
+            return
+
         table = self.query_one(DataTable)
         table.clear()
 
@@ -255,6 +273,70 @@ class Multitool(App):
         for size, name in sizes:
             table.add_row(name, f"{size / 1024 ** 3:.2f}")
         table.loading = False
+
+    # network - sudo pacman -S opsec
+    def load_network(self):
+        connection = "none"
+        try:
+            result = subprocess.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"], capture_output=True, text=True)
+            for line in result.stdout.splitlines():
+                name, kind = line.rsplit(":", 1)
+                if kind in ("802-11-wireless", "802-3-ethernet"):
+                    connection = name
+                    break
+        except OSError:
+            connection = "unknown"
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection_test:
+                connection_test.connect(("8.8.8.8", 80))
+                local_ip = connection_test.getsockname()[0]
+        except OSError:
+            local_ip = "not connected"
+
+        if connection in ("none", "unknown"):
+            for interface, addresses in psutil.net_if_addrs().items():
+                if any(address.address == local_ip for address in addresses):
+                    connection = interface
+
+        try:
+            with urllib.request.urlopen("https://api.ipify.org", timeout=5) as response:
+                public_ip = response.read().decode()
+        except OSError:
+            public_ip = "not available"
+
+        try:
+            start = time.time()
+            with socket.create_connection(("1.1.1.1", 443), timeout=3):
+                internet = f"working ({(time.time() - start) * 1000:.0f} ms)"
+        except OSError:
+            internet = "not working"
+
+        text = f"Connection: {connection}\nLocal IP: {local_ip}\nPublic IP: {public_ip}\nInternet: {internet}"
+        self.call_from_thread(self.show_network, text)
+
+    def show_network(self, text):
+        self.query_one("#network_text", Static).update(text)
+        self.show_ports()
+
+    def show_ports(self):
+        table = self.query_one("#ports", DataTable)
+        table.clear()
+        seen = []
+
+        for connection in psutil.net_connections(kind="inet"):
+            if connection.status != psutil.CONN_LISTEN or connection.pid is None:
+                continue
+            row = (connection.pid, connection.laddr.port)
+            if row in seen:
+                continue
+            seen.append(row)
+
+            try:
+                name = psutil.Process(connection.pid).name()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            table.add_row(name, connection.pid, connection.laddr.port)
 
     def disk_text(self):
         gb = 1024 ** 3
