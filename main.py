@@ -25,6 +25,7 @@ CACHES = ["~/.cache/thumbnails", "~/.cache/pip", "~/.cache/yay", "~/.cache/paru"
 def folder_size(path):
     total = 0
     for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if not os.path.ismount(os.path.join(root, d))]
         for name in files:
             try:
                 total += os.lstat(os.path.join(root, name)).st_size
@@ -55,7 +56,7 @@ class ConfirmDelete(ConfirmKill):
 
 class ConfirmClean(ConfirmKill):
     def compose(self):
-        yield Static(f"Clean all caches? (y/n)", markup=False)
+        yield Static(self.process_name, markup=False)
 
 class Multitool(App):
     TITLE = "multitool"
@@ -68,6 +69,7 @@ class Multitool(App):
         ("r", "refresh_list", "Refresh"),
         ("e", "ask_empty_trash", "Empty Trash"),
         ("c", "ask_clear_cache", "Clear Cache"),
+        ("p", "next_partition", "Partition"),
         ("q", "quit", "Quit")
     ]
 
@@ -109,6 +111,10 @@ class Multitool(App):
 
         table = self.query_one("#folders", DataTable)
         if table.row_count == 0:
+            return
+
+        if self.current_path != os.path.expanduser("~"):
+            self.notify("Deleting only works in your home folder", severity="warning")
             return
 
         name, size = table.get_row_at(table.cursor_row)
@@ -162,8 +168,24 @@ class Multitool(App):
 
     def reload_disk(self):
         self.query_one("#disk_text", Static).update(self.disk_text())
-        self.query_one("#folders", DataTable).loading = True
+        table = self.query_one("#folders", DataTable)
+        table.clear()
+        table.loading = True
         self.run_worker(self.load_folders, thread=True)
+
+    def action_next_partition(self):
+        if self.query_one(TabbedContent).active != "disk":
+            return
+
+        places = [os.path.expanduser("~")]
+        for part in psutil.disk_partitions():
+            if part.mountpoint not in places and not part.mountpoint.startswith("/boot"):
+                places.append(part.mountpoint)
+
+        position = places.index(self.current_path)
+        self.current_path = places[(position + 1) % len(places)]
+        self.query_one("#location", Static).update(f"Showing: {self.current_path}")
+        self.reload_disk()        
 
     # TUI - tabs layout
     def compose(self):
@@ -177,6 +199,7 @@ class Multitool(App):
             with TabPane("Disk", id="disk"):
                 yield Static(self.disk_text(), id="disk_text")
                 yield Static("Disk cleaner appears here, also interesting")
+                yield Static(f"Showing: {os.path.expanduser('~')}", id="location")
                 yield DataTable(id="folders", cursor_type="row")
 
             with TabPane("Network", id="network"):
@@ -196,6 +219,7 @@ class Multitool(App):
         folder = self.query_one("#folders", DataTable)
         folder.add_columns("Folder", "Size (GB)")
         folder.loading = True
+        self.current_path = os.path.expanduser("~")
         self.run_worker(self.load_folders, thread=True)
 
     def action_refresh_list(self):
@@ -212,15 +236,20 @@ class Multitool(App):
         table.sort(self.memory_column, reverse=True)
 
     def load_folders(self):
-        home = os.path.expanduser("~")
+        path = self.current_path
         sizes = []
-        for entry in os.scandir(home):
-            if entry.is_dir(follow_symlinks=False):
-                sizes.append((folder_size(entry.path), entry.name))
+        try:
+            for entry in os.scandir(path):
+                if entry.is_dir(follow_symlinks=False) and not os.path.ismount(entry.path):
+                    sizes.append((folder_size(entry.path), entry.name))
+        except OSError:
+            pass
         sizes.sort(reverse=True)
-        self.call_from_thread(self.show_folders, sizes)
+        self.call_from_thread(self.show_folders, path, sizes)
 
-    def show_folders(self, sizes):
+    def show_folders(self, path, sizes):
+        if path != self.current_path:
+            return
         table = self.query_one("#folders", DataTable)
         table.clear()
         for size, name in sizes:
@@ -228,8 +257,23 @@ class Multitool(App):
         table.loading = False
 
     def disk_text(self):
-        disk = psutil.disk_usage(os.path.expanduser("~"))
         gb = 1024 ** 3
-        return f"Used {disk.used / gb:.0f} GB of {disk.total / gb:.0f} GB, {disk.free / gb:.0f} GB free"
+        lines = []
+        seen = []
+
+        for part in psutil.disk_partitions():
+            if part.device in seen or part.mountpoint.startswith("/boot"):
+                continue
+            seen.append(part.device)
+
+            try:
+                disk = psutil.disk_usage(part.mountpoint)
+            except OSError:
+                continue
+
+            lines.append(f"{part.mountpoint}: used {disk.used / gb:.0f} GB of {disk.total / gb:.0f} GB, {disk.free / gb:.0f} GB free")
+
+        return "\n".join(lines)
+
 if __name__ == "__main__":
     Multitool().run()
